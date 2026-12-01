@@ -1819,33 +1819,62 @@ func TestGetCaptchaConfig(t *testing.T) {
 }
 
 func TestServePojJS(t *testing.T) {
-	config := CreateConfig()
-	config.SiteKey = "test-key"
-	config.SecretKey = "test-secret"
-	config.ProtectRoutes = []string{"/"}
+	for _, tc := range []struct {
+		name     string
+		delay    int
+		provider string
+		fallback bool
+	}{
+		{name: "default", provider: "poj"},
+		{name: "delayed", delay: 3, provider: "poj"},
+		{name: "fallback", delay: 3, provider: "turnstile", fallback: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := CreateConfig()
+			config.SiteKey = "test-key"
+			config.SecretKey = "test-secret"
+			config.ProtectRoutes = []string{"/"}
+			config.EnableCommonCrawlIPCheck = "false"
+			config.CaptchaProvider = tc.provider
+			config.PojDelaySeconds = tc.delay
 
-	bc, err := NewCaptchaProtect(t.Context(), http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {}), config, "test")
-	if err != nil {
-		t.Fatalf("Failed to create CaptchaProtect: %v", err)
+			bc, err := NewCaptchaProtect(t.Context(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), config, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.fallback {
+				bc.hasFallbackProvider = true
+				bc.circuitState = circuitOpen
+			}
+			if bc.getActiveCaptchaConfig().js != "/captcha-protect-poj.js" {
+				t.Fatal("expected PoJ provider")
+			}
+			rw := httptest.NewRecorder()
+			bc.ServeHTTP(rw, httptest.NewRequest(http.MethodGet, "/captcha-protect-poj.js", nil))
+			if rw.Code != http.StatusOK || rw.Header().Get("Content-Type") != "application/javascript" {
+				t.Fatalf("unexpected JS response: %d %v", rw.Code, rw.Header())
+			}
+			if !strings.Contains(rw.Body.String(), fmt.Sprintf("var delaySeconds = %d;", tc.delay)) {
+				t.Fatal("PoJ script does not use configured delay")
+			}
+		})
 	}
+}
 
-	req := httptest.NewRequest(http.MethodGet, "/captcha-protect-poj.js", nil)
-	rw := httptest.NewRecorder()
-
-	bc.ServeHTTP(rw, req)
-
-	if rw.Code != http.StatusOK {
-		t.Errorf("Expected status 200, got %d", rw.Code)
+func TestPojDelayConfig(t *testing.T) {
+	if CreateConfig().PojDelaySeconds != 0 {
+		t.Fatal("PoJ delay must default to zero")
 	}
-
-	contentType := rw.Header().Get("Content-Type")
-	if contentType != "application/javascript" {
-		t.Errorf("Expected Content-Type application/javascript, got %s", contentType)
-	}
-
-	body := rw.Body.String()
-	if !strings.Contains(body, "data-callback") {
-		t.Error("Expected PoJ JS to reference data-callback")
+	for _, delay := range []int{-1, 2147484} {
+		config := CreateConfig()
+		config.SiteKey = "test-key"
+		config.SecretKey = "test-secret"
+		config.ProtectRoutes = []string{"/"}
+		config.PojDelaySeconds = delay
+		_, err := NewCaptchaProtect(t.Context(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), config, "test")
+		if err == nil || !strings.Contains(err.Error(), "pojDelaySeconds") {
+			t.Fatalf("expected invalid delay error for %d, got %v", delay, err)
+		}
 	}
 }
 

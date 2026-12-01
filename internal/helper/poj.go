@@ -1,8 +1,10 @@
 package helper
 
+import "fmt"
+
 // GetPojJS returns the proof-of-javascript JavaScript implementation
-func GetPojJS() string {
-	return `// Proof of Javascript CAPTCHA
+func GetPojJS(delaySeconds int) string {
+	return fmt.Sprintf(`// Proof of Javascript CAPTCHA
 (function() {
     function initPoJ() {
         var captchaDiv = document.querySelector('[data-callback]');
@@ -31,7 +33,14 @@ func GetPojJS() string {
             input.value = "foo";
             form.appendChild(input);
         }
-        window[callbackName]("foo");
+        var delaySeconds = %d;
+        if (delaySeconds > 0) {
+            setTimeout(function() {
+                window[callbackName]("foo");
+            }, delaySeconds * 1000);
+        } else {
+            window[callbackName]("foo");
+        }
     }
 
     if (document.readyState === 'loading') {
@@ -39,5 +48,5 @@ func GetPojJS() string {
     } else {
         initPoJ();
     }
-})();`
+})();`, delaySeconds)
 }
