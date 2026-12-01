@@ -80,6 +80,7 @@ type Config struct {
 	ChallengeTmpl         string   `json:"challengeTmpl"`
 	ChallengeStatusCode   int      `json:"challengeStatusCode"`
 	CaptchaProvider       string   `json:"captchaProvider"`
+	PojDelaySeconds       int      `json:"pojDelaySeconds"`
 	SiteKey               string   `json:"siteKey"`
 	SecretKey             string   `json:"secretKey"`
 	// EnableStatsPage is a string instead of bool due to Traefik's label parsing limitations
@@ -162,6 +163,7 @@ func CreateConfig() *Config {
 		LogLevel:                 "INFO",
 		IPDepth:                  0,
 		CaptchaProvider:          "turnstile",
+		PojDelaySeconds:          0,
 		Mode:                     "prefix",
 		EnableGooglebotIPCheck:   "false",
 		EnableCommonCrawlIPCheck: "true",
@@ -195,6 +197,11 @@ func NewCaptchaProtect(ctx context.Context, next http.Handler, config *Config, n
 	}
 	if config.Window <= 0 {
 		return nil, fmt.Errorf("window must be positive, got %d", config.Window)
+	}
+
+	// Browser timers accept at most a signed 32-bit millisecond delay.
+	if config.PojDelaySeconds < 0 || config.PojDelaySeconds > 2147483 {
+		return nil, fmt.Errorf("pojDelaySeconds must be between 0 and 2147483, got %d", config.PojDelaySeconds)
 	}
 
 	expiration := time.Duration(config.Window) * time.Second
@@ -653,7 +660,7 @@ func (bc *CaptchaProtect) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 // servePojJS serves the proof-of-javascript JavaScript implementation.
 // This is used as a fallback captcha provider when external providers are unavailable.
 func (bc *CaptchaProtect) servePojJS(rw http.ResponseWriter) {
-	js := helper.GetPojJS()
+	js := helper.GetPojJS(bc.config.PojDelaySeconds)
 
 	rw.Header().Set("Content-Type", "application/javascript")
 	rw.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
